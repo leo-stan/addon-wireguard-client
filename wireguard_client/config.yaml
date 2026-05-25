@@ -52,4 +52,3 @@ schema:
       allowed_ips:
         - str
       persistent_keep_alive: int
-image: "bigmoby/{arch}-addon-wireguard-client"
