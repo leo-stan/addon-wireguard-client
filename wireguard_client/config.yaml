@@ -1,6 +1,6 @@
 ---
 name: WireGuard Client
-version: 0.2.10
+version: 0.3.0
 slug: wireguard_client
 description: Fast, modern, secure Wireguard tunnel (client)
 url: https://github.com/bigmoby/addon-wireguard-client
@@ -11,9 +11,9 @@ apparmor: true
 host_network: true
 init: false
 ports:
-  51821/tcp: 51821
+  51821/tcp: null
 ports_description:
-  51821/tcp: WireGuard client unified API (sensors and services)
+  51821/tcp: WireGuard client unified API (loopback-only; bearer token required for /reconnect and /restart)
 hassio_api: true
 privileged:
   - NET_ADMIN
@@ -26,8 +26,8 @@ options:
     private_key: ""
     address: 10.6.0.2
     dns: [8.8.8.8, 8.8.4.4]
-    post_up: "iptables -t nat -A POSTROUTING -o wg0 -j MASQUERADE; iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
-    post_down: "iptables -t nat -D POSTROUTING -o wg0 -j MASQUERADE; iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
+    masquerade: true
+    clamp_mss: true
     mtu: 1420
   peers:
     - public_key: ""
@@ -42,8 +42,8 @@ schema:
     address: str
     dns:
       - str?
-    post_up: str?
-    post_down: str?
+    masquerade: bool?
+    clamp_mss: bool?
     mtu: int
   peers:
     - public_key: str?
@@ -52,4 +52,6 @@ schema:
       allowed_ips:
         - str
       persistent_keep_alive: int
-image: "bigmoby/{arch}-addon-wireguard-client"
+# `image:` is intentionally omitted so the supervisor builds locally from
+# wireguard_client/Dockerfile + build.yaml. This removes Docker Hub from the
+# supply-chain trust path — the bits a user runs come from this repo's source.

@@ -2,6 +2,31 @@
 
 This addon provides a unified API with comprehensive sensor data and service endpoints on a single port (51821).
 
+## 🔒 Authentication
+
+**Every endpoint** requires an HTTP `Authorization: Bearer <token>` header. The expected token is the add-on's Supervisor token, available inside the add-on container as `$SUPERVISOR_TOKEN`. Requests without a valid token receive `401 Unauthorized`. If the add-on is started without `hassio_api: true` (so the token isn't injected), every request will receive `503 Service Unavailable` — the API fails closed rather than serving unauthenticated.
+
+### From Home Assistant Core (REST sensors / commands)
+
+Home Assistant Core has access to the same Supervisor token. Add it to `secrets.yaml` (or any secrets source) as a complete `Bearer …` value:
+
+```yaml
+# secrets.yaml
+supervisor_token: "Bearer <paste your supervisor token here>"
+```
+
+Then reference it as `!secret supervisor_token` in any `headers:` block (see examples below).
+
+### From a shell (debugging)
+
+Inside the add-on container:
+
+```bash
+curl -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://127.0.0.1:51821/
+```
+
+From another container on the same Home Assistant host you can use `local-wireguard-client:51821` instead of `127.0.0.1:51821`.
+
 ## 📊 Status API Endpoint
 
 ### **GET /** (Port 51821)
@@ -109,6 +134,8 @@ Add to your `configuration.yaml`:
 ```yaml
 rest:
   - resource: "http://local-wireguard-client:51821"
+    headers:
+      Authorization: !secret supervisor_token
     scan_interval: 30
     timeout: 10
     verify_ssl: false
@@ -161,6 +188,8 @@ For simple on/off status monitoring:
 ```yaml
 rest:
   - resource: "http://local-wireguard-client:51821"
+    headers:
+      Authorization: !secret supervisor_token
     scan_interval: 30
     timeout: 10
     verify_ssl: false
@@ -180,14 +209,20 @@ rest_command:
   wireguard_reconnect:
     url: "http://local-wireguard-client:51821/reconnect"
     method: GET
+    headers:
+      Authorization: !secret supervisor_token
 
   wireguard_restart:
     url: "http://local-wireguard-client:51821/restart"
     method: GET
+    headers:
+      Authorization: !secret supervisor_token
 
   wireguard_test:
     url: "http://local-wireguard-client:51821/test"
     method: GET
+    headers:
+      Authorization: !secret supervisor_token
 ```
 
 ## 📝 Jinja2 Template Examples for Peers
@@ -202,7 +237,9 @@ When you configure a REST sensor in `configuration.yaml`:
 
 ```yaml
 rest:
-  - resource: "http://local-wireguard-client:51821" # ← Step 1: API endpoint
+  - resource: "http://local-wireguard-client:51821"
+    headers:
+      Authorization: !secret supervisor_token # ← Step 1: API endpoint
     sensor:
       - name: "WireGuard Status"
         value_template: "{{ value_json.status }}" # ← Step 4: Use value_json
@@ -457,6 +494,8 @@ Create a separate REST sensor that stores the entire JSON response:
 ```yaml
 rest:
   - resource: "http://local-wireguard-client:51821"
+    headers:
+      Authorization: !secret supervisor_token
     scan_interval: 30
     sensor:
       - name: "WireGuard API JSON"
@@ -502,6 +541,8 @@ rest_command:
   wireguard_get_status:
     url: "http://local-wireguard-client:51821"
     method: GET
+    headers:
+      Authorization: !secret supervisor_token
 ```
 
 > **Note**: REST sensors with `value_template` only store the extracted value (e.g., `"connected"`), not the full JSON. To access the complete JSON, you need a dedicated sensor (Option 1) or make a new request (Option 3).
@@ -585,16 +626,16 @@ entities:
 
 ```bash
 # Get status
-curl http://local-wireguard-client:51821
+curl -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://local-wireguard-client:51821
 
 # Reconnect VPN
-curl http://local-wireguard-client:51821/reconnect
+curl -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://local-wireguard-client:51821/reconnect
 
 # Restart WireGuard
-curl http://local-wireguard-client:51821/restart
+curl -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://local-wireguard-client:51821/restart
 
 # Test WireGuard connection (comprehensive)
-curl http://local-wireguard-client:51821/test
+curl -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://local-wireguard-client:51821/test
 ```
 
 ### **Using Home Assistant Developer Tools:**
@@ -617,7 +658,7 @@ curl http://local-wireguard-client:51821/test
 - **Templates**: Use `value_json` to access JSON data in REST sensor templates (see "Understanding `value_json`" section above for details)
 - **Peers Array**: The `peers` field is a JSON array (not an object or string), use `peers[0]` to access the first peer (not `peers.peer_1`). See "Template Examples" section for detailed usage.
 - **Empty Handshake**: When no handshake has occurred, the API returns `"Never"` in the `latest_handshake` field (as documented in the Fields Description above). After configuring sensors, restart Home Assistant or reload the REST integration to see changes
-- **Troubleshooting**: If sensors show "Never" or are missing, verify that WireGuard is running and has peers configured. Check the API response with: `curl http://local-wireguard-client:51821 | jq '.peers'` to see if the peers array has data
+- **Troubleshooting**: If sensors show "Never" or are missing, verify that WireGuard is running and has peers configured. Check the API response with: `curl -H "Authorization: Bearer $SUPERVISOR_TOKEN" http://local-wireguard-client:51821 | jq '.peers'` to see if the peers array has data
 
 ## 🚀 Benefits
 

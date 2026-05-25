@@ -54,8 +54,8 @@ interface:
   dns:
     - 8.8.8.8
     - 8.8.4.4
-  post_up: "iptables -t nat -A POSTROUTING -o wg0 -j MASQUERADE; iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
-  post_down: "iptables -t nat -D POSTROUTING -o wg0 -j MASQUERADE; iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
+  masquerade: true
+  clamp_mss: true
   mtu: 1420
 peers:
   - public_key: your-public-key
@@ -70,27 +70,9 @@ Please `0.0.0.0/0` is not allowed as `allowed_ips` value.
 
 > **⚠️ Important - Local Network Traffic**: If you experience issues with local services (e.g., MQTT broker, local devices) after starting WireGuard, check your `allowed_ips` configuration. WireGuard will route traffic for all IPs listed in `allowed_ips` through the VPN tunnel. To keep local network traffic (LAN) working, make sure your `allowed_ips` only includes the remote network IPs that should go through the VPN, and **excludes your local network ranges** (e.g., `192.168.0.0/16`, `192.168.1.0/24`, `10.0.0.0/8` for local networks, etc.). For example, if your local network is `192.168.1.0/24` and you want to access a remote network `10.6.0.0/24` through the VPN, use `allowed_ips: ["10.6.0.0/24"]` and NOT `["0.0.0.0/0"]` or ranges that include your local network.
 
-> **ℹ️ Note on Endpoint Configuration**: The `endpoint` parameter in the `peers` section is optional. You can leave it empty or omit it _only_ if you are setting up a "roaming" peer (e.g., a mobile device connecting to this add-on) and have configured a fixed `listen-port` using `post_up` commands. However, because this add-on primarily acts as a **Client**, if you are trying to connect to an external VPN server, **you must specify its `endpoint`** (address and port), otherwise your connection will fail to establish silently.
+> **ℹ️ Note on Endpoint Configuration**: The `endpoint` parameter in the `peers` section is optional. You can leave it empty or omit it _only_ if you are setting up a "roaming" peer (e.g., a mobile device connecting to this add-on) that initiates the connection. However, because this add-on primarily acts as a **Client**, if you are trying to connect to an external VPN server, **you must specify its `endpoint`** (address and port), otherwise your connection will fail to establish silently.
 
-#### Advanced Example: Roaming Peer
-
-To support an external peer that has a dynamic IP address (like a mobile phone), you can skip specifying its `endpoint`. In order to allow it to initiate the connection to Your instance, you **must define a fixed listen port** using the `post_up` attribute:
-
-```yaml
-interface:
-  private_key: your-private-key
-  address: 10.6.0.2
-  dns: [8.8.8.8, 8.8.4.4]
-  # We expose a fixed listening port via `wg set wg0 listen-port`
-  post_up: "wg set wg0 listen-port 51820; iptables -t nat -A POSTROUTING -o wg0 -j MASQUERADE; iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
-  post_down: "iptables -t nat -D POSTROUTING -o wg0 -j MASQUERADE; iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu"
-  mtu: 1420
-peers:
-  - public_key: mobile-phone-public-key
-    allowed_ips: ["10.6.0.3/32"]
-    persistent_keep_alive: 25
-    # The endpoint property is intentionally omitted.
-```
+> **🔒 Removed: `post_up` / `post_down`**: Earlier versions accepted free-form `post_up` / `post_down` shell strings that `wg-quick` executed as root. That made any user with add-on config access an effective root on the add-on container. The common defaults (MASQUERADE + TCP MSS clamp) are now toggled via the booleans `interface.masquerade` and `interface.clamp_mss`. If you need a more exotic rule (e.g. a fixed listen port for roaming peers), fork the add-on and edit `wireguard_client/rootfs/etc/cont-init.d/config.sh`.
 
 1. Save the configuration.
 1. Start the "WireGuard" add-on
@@ -99,7 +81,11 @@ peers:
 
 This add-on provides a unified API on port 51821 with comprehensive functionality.
 
+> **🔒 Authentication required**: every API endpoint (including `/status`) now requires `Authorization: Bearer <SUPERVISOR_TOKEN>`. The token is the Supervisor token injected into the add-on container (`$SUPERVISOR_TOKEN`); Home Assistant Core has the same token available as `!secret supervisor_token` when set via `homeassistant.secrets`. Requests without a valid token receive `401 Unauthorized`. See [API.md][api-md] for header examples.
+
 > **📚 Complete Documentation**: For comprehensive API documentation, detailed examples, automation templates, and advanced configurations, see **[API.md](https://github.com/bigmoby/addon-wireguard-client/blob/main/wireguard_client/API.md)**.
+
+[api-md]: https://github.com/bigmoby/addon-wireguard-client/blob/main/wireguard_client/API.md
 
 ### 📊 Status Endpoint (GET /)
 
@@ -130,6 +116,8 @@ rest:
     scan_interval: 30
     timeout: 10
     verify_ssl: false
+    headers:
+      Authorization: !secret supervisor_token
     sensor:
       - name: "WireGuard Status"
         value_template: "{{ value_json.status }}"
@@ -142,6 +130,8 @@ rest:
         icon: "mdi:download"
 ```
 
+The `supervisor_token` secret value must be `Bearer <your-supervisor-token>`. The Supervisor token is available to add-ons as `$SUPERVISOR_TOKEN`; surface it to Home Assistant Core via `secrets.yaml` (see [API.md][api-md] for the full recipe).
+
 #### Service Commands Example:
 
 ```yaml
@@ -149,10 +139,14 @@ rest_command:
   wireguard_test:
     url: "http://local-wireguard-client:51821/test"
     method: GET
+    headers:
+      Authorization: !secret supervisor_token
 
   wireguard_reconnect:
     url: "http://local-wireguard-client:51821/reconnect"
     method: GET
+    headers:
+      Authorization: !secret supervisor_token
 ```
 
 ## Local Development

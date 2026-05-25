@@ -12,8 +12,6 @@ declare endpoint
 declare interface
 declare keep_alive
 declare peer_public_key
-declare post_down
-declare post_up
 declare mtu
 declare pre_shared_key
 
@@ -80,17 +78,25 @@ if [[ $(</proc/sys/net/ipv4/ip_forward) -eq 0 ]]; then
     bashio::log.warning
 fi
 
-# Post Up & Down defaults
-# Check if custom post_up value
-if bashio::config.has_value 'interface.post_up'; then
-    post_up=$(bashio::config 'interface.post_up')
-    echo "PostUp = ${post_up}" >> "${config}"
+# Structured PostUp / PostDown rules.
+# Free-form post_up / post_down strings were removed: wg-quick runs them as
+# root, so accepting arbitrary shell from add-on options is an unacceptable
+# privilege boundary. Common defaults are toggled via booleans below.
+if bashio::config.true 'interface.masquerade'; then
+    echo "PostUp = iptables -t nat -A POSTROUTING -o wg0 -j MASQUERADE" >> "${config}"
+    echo "PostDown = iptables -t nat -D POSTROUTING -o wg0 -j MASQUERADE" >> "${config}"
 fi
 
-# Check if custom post_down value
-if bashio::config.has_value 'interface.post_down'; then
-    post_down=$(bashio::config 'interface.post_down')
-    echo "PostDown = ${post_down}" >> "${config}"
+if bashio::config.true 'interface.clamp_mss'; then
+    echo "PostUp = iptables -A FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu" >> "${config}"
+    echo "PostDown = iptables -D FORWARD -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --clamp-mss-to-pmtu" >> "${config}"
+fi
+
+# Reject the legacy free-form options so silent upgrades don't drop user rules.
+if bashio::config.has_value 'interface.post_up' || bashio::config.has_value 'interface.post_down'; then
+    bashio::log.error 'interface.post_up / interface.post_down are no longer accepted.'
+    bashio::log.error 'Use interface.masquerade and interface.clamp_mss instead, or fork the add-on.'
+    bashio::exit.nok 'Refusing to run with legacy post_up/post_down options.'
 fi
 
 # Check if custom mtu value

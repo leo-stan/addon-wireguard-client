@@ -1,3 +1,17 @@
+## What's changed in Wireguard Client App v0.3.0 (security hardening)
+
+### 🔒 Security
+
+- **Unified API now requires authentication**: every endpoint (`/`, `/status`, `/test`, `/reconnect`, `/restart`) requires an `Authorization: Bearer $SUPERVISOR_TOKEN` header. Anonymous requests receive `401 Unauthorized`; if the Supervisor token isn't injected (e.g. `hassio_api` disabled) the API fails closed with `503 Service Unavailable`. Previously the API was reachable unauthenticated by anything that could connect to TCP/51821, which (combined with `host_network: true`) made `/reconnect` and `/restart` a LAN-reachable DoS vector and leaked peer endpoint/traffic info via `/status`.
+- **Removed free-form `interface.post_up` / `interface.post_down`**: these strings were written into `wg0.conf` and executed by `wg-quick` as root, effectively granting anyone with add-on config access root command execution on the container. They are replaced by two structured booleans, `interface.masquerade` and `interface.clamp_mss`, which emit the same default iptables rules. Configs that still set the legacy keys fail fast at startup rather than silently dropping the rules.
+- **Build from source instead of pulling Docker Hub**: the `image:` field has been removed from `config.yaml`. The supervisor now builds each install locally from `wireguard_client/Dockerfile`, so the supply-chain trust boundary is this Git repository rather than a Docker Hub publisher account.
+
+### 💥 Breaking changes
+
+- `interface.post_up` / `interface.post_down` are no longer accepted. Use `interface.masquerade: true` and `interface.clamp_mss: true` for the previous defaults; fork the add-on if you need a non-default `PostUp` rule.
+- HA REST sensors and `rest_command` entries hitting the unified API must now include `headers: { Authorization: !secret supervisor_token }`. See `DOCS.md` and `API.md`.
+- First install of v0.3.0 will trigger a local image build (one-time, slower than a Docker Hub pull).
+
 ## What's changed in Wireguard Client App v0.2.10
 
 ### 🚀 Enhancements

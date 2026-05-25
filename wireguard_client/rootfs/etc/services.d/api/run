@@ -13,11 +13,12 @@
 
 set -euo pipefail
 
-PORT="$(bashio::addon.port "51821/tcp" || true)"
-if [[ -z "${PORT:-}" || "${PORT}" == "0" ]]; then
-    bashio::log.warning "WireGuard Unified API disabled (no port exposed)."
-    exit 0
-fi
+# Always serve on TCP/51821. With host_network=true the addon shares the host
+# network namespace, but HA Core runs in a separate namespace and reaches us
+# via the supervisor's `local-<slug>` DNS — so we must bind on all interfaces
+# for HA REST sensors to work. Confidentiality / integrity is instead enforced
+# by requiring the Supervisor bearer token on every endpoint (see handler).
+PORT="51821"
 
 if ! command -v socat >/dev/null 2>&1; then
     bashio::log.error "socat not found. Add it to your image (e.g., apk add --no-cache socat)."
@@ -59,10 +60,36 @@ if ! IFS= read -r request_line; then
   exit 0
 fi
 
-# Consuma header fino a riga vuota
+# Consume headers until blank line; capture the Authorization bearer token.
+auth_token=""
 while IFS= read -r h; do
-  [[ -z "$h" || "$h" = $'\r' ]] && break
+  h="${h%$'\r'}"
+  [[ -z "$h" ]] && break
+  # Lower-case the header name for case-insensitive matching.
+  lower="${h,,}"
+  if [[ "${lower}" == authorization:* ]]; then
+    val="${h#*:}"
+    # Trim leading whitespace.
+    val="${val#"${val%%[![:space:]]*}"}"
+    if [[ "${val,,}" == bearer\ * ]]; then
+      auth_token="${val#* }"
+    fi
+  fi
 done
+
+# Require a Supervisor token match for mutating endpoints. Fail closed if the
+# token isn't injected (no hassio_api, broken env) so we never accept requests
+# unconditionally.
+require_auth() {
+  if [[ -z "${SUPERVISOR_TOKEN:-}" ]]; then
+    send_json "503 Service Unavailable" '{"error":"server misconfigured: SUPERVISOR_TOKEN unavailable"}'
+    exit 0
+  fi
+  if [[ -z "${auth_token}" || "${auth_token}" != "${SUPERVISOR_TOKEN}" ]]; then
+    send_json "401 Unauthorized" '{"error":"missing or invalid bearer token"}'
+    exit 0
+  fi
+}
 
 # Determina azione in base al path
 action="status"
@@ -74,6 +101,11 @@ case "${request_line}" in
   *"GET / "*)         action="status" ;;
   *)                  action="unknown" ;;
 esac
+
+# Every endpoint requires authentication. /status leaks peer endpoints and
+# traffic counters; /reconnect & /restart are DoS vectors; /test probes the
+# tunnel. None should be reachable without the token.
+require_auth
 
 case "$action" in
   "status")
@@ -204,9 +236,8 @@ cleanup() {
 }
 trap cleanup EXIT
 
-bashio::log.info "Starting WireGuard Unified API on port ${PORT}..."
+bashio::log.info "Starting WireGuard Unified API on port ${PORT} (bearer-token auth required)..."
 
 # -T 5: inactivity timeout; -t 5: connection timeout
 # fork: 1 processo per connessione; reuseaddr: restart veloci; keepalive: TCP keepalive
-# (per debug: aggiungi -d -d subito dopo 'socat')
-exec socat -T 5 -t 5 TCP-LISTEN:${PORT},fork,reuseaddr,keepalive SYSTEM:"${HANDLER}"
+exec socat -T 5 -t 5 "TCP-LISTEN:${PORT},fork,reuseaddr,keepalive" SYSTEM:"${HANDLER}"
